@@ -5,7 +5,7 @@ Eine einfache Wichtel-App für die ganze Familie: große Schrift, wenige Knöpfe
 1. Namen eintragen oder alle einladen, ihre Wunschliste zu schicken
 2. Wer sich nicht gegenseitig ziehen soll (freiwillig, z. B. Ehepaare)
 3. Datum und Höchstbetrag (freiwillig), dann auslosen
-4. Jedem sein Los per WhatsApp oder SMS schicken, oder direkt am eigenen Handy zeigen
+4. Jedem sein Los per WhatsApp, SMS, Threema oder einer anderen App schicken, oder direkt am eigenen Handy zeigen
 
 Wer ein Los bekommt, tippt nur auf den Link und dann auf „Los öffnen“.
 Dort steht auch die Wunschliste der gezogenen Person.

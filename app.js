@@ -90,6 +90,7 @@ async function seiteUebergeben() {
     el('p', {}, runde.lose ? 'Die Lose sind auch dabei. Schick den Link deshalb nur an diese eine Person.' : 'Schick den Link nur an diese eine Person.'),
     nochNichtOnline(),
     el('a', { className: 'knopf haupt gross', href: whatsapp(text), target: '_blank', rel: 'noopener' }, 'Mit WhatsApp schicken'),
+    andereApp(() => text),
     kopieren,
     meldung,
     el('p', { className: 'hinweis' }, 'Danach bitte nur noch auf dem anderen Handy weitermachen. Änderungen hier kommen dort nicht mehr an.'),
@@ -120,6 +121,29 @@ async function seiteUebernehmen(text) {
 function nochNichtOnline() {
   if (/^https?:$/.test(location.protocol) && !['localhost', '127.0.0.1'].includes(location.hostname)) return null;
   return el('p', { className: 'fehler' }, 'Achtung: Die App ist noch nicht im Internet. Verschickte Links lassen sich auf anderen Handys nicht öffnen.');
+}
+
+// Teilen-Menü des Handys: Threema, Signal, E-Mail und alles andere, was installiert ist.
+// text() liefert den Text oder null, wenn noch etwas fehlt.
+function andereApp(text, danach = () => {}) {
+  const k = knopf('Threema und andere', async () => {
+    const t = text();
+    if (!t) return;
+    try {
+      if (navigator.share) {
+        await navigator.share({ text: t });
+      } else {
+        await navigator.clipboard.writeText(t);
+        k.textContent = '✓ Kopiert. Jetzt in Threema einfügen';
+        await new Promise((fertig) => { setTimeout(fertig, 2500); });
+        k.textContent = 'Threema und andere';
+      }
+      danach();
+    } catch (e) {
+      if (e.name !== 'AbortError') alert('Das hat nicht geklappt. Bitte nimm WhatsApp oder SMS.');
+    }
+  });
+  return k;
 }
 
 /* ---------- Seiten für die Person, die das Wichteln organisiert ---------- */
@@ -225,6 +249,7 @@ function seiteNamen() {
     nochNichtOnline(),
     el('a', { className: 'knopf', href: whatsapp(einladung), target: '_blank', rel: 'noopener' }, 'Einladen mit WhatsApp'),
     el('a', { className: 'knopf', href: sms(einladung) }, 'Einladen per SMS'),
+    andereApp(() => einladung),
   );
 }
 
@@ -364,6 +389,7 @@ function seiteLose() {
       el('h2', {}, von),
       fertig ? el('p', { className: 'status' }, '✓ Erledigt') : null,
       el('a', { className: 'knopf' + (fertig ? '' : ' haupt'), href: whatsapp(text), target: '_blank', rel: 'noopener', onclick: merken }, 'Mit WhatsApp schicken'),
+      andereApp(() => text, merken),
       el('div', { className: 'zwei' },
         el('a', { className: 'knopf', href: sms(text), onclick: merken }, 'Per SMS'),
         knopf('Hier zeigen', () => { merken(); location.href = link; })));
@@ -479,13 +505,18 @@ function seiteWunschliste(los) {
   const name = el('input', { type: 'text', autocomplete: 'given-name', maxLength: 40, value: los ? los.von : (gemerkt?.name || '') });
   const felder = wunschFelder(gemerkt || {});
 
-  const senden = (adresse, mitInhalt) => (e) => {
+  function fertigeListe() {
     const n = name.value.trim().replace(/\s+/g, ' ');
     const inhalt = felder.lesen();
     if (inhalt && !n) felder.fehler.textContent = 'Bitte trag oben deinen Namen ein.';
-    if (!inhalt || !n) { e.preventDefault(); return; }
+    if (!inhalt || !n) return null;
     const liste = { name: n, ...inhalt };
     try { localStorage.setItem(MEINE_LISTE, JSON.stringify(liste)); } catch { /* nicht schlimm */ }
+    return liste;
+  }
+  const senden = (adresse, mitInhalt) => (e) => {
+    const liste = fertigeListe();
+    if (!liste) { e.preventDefault(); return; }
     e.currentTarget.href = adresse(listenText(liste, mitInhalt));
   };
 
@@ -498,6 +529,7 @@ function seiteWunschliste(los) {
       : 'Schick sie an die Person, die dich eingeladen hat.'),
     el('a', { className: 'knopf haupt gross', href: '#', target: '_blank', rel: 'noopener', onclick: senden(whatsapp, true) }, 'Mit WhatsApp schicken'),
     el('a', { className: 'knopf', href: '#', onclick: senden(sms, false) }, 'Per SMS schicken'),
+    andereApp(() => { const liste = fertigeListe(); return liste && listenText(liste, true); }),
     los ? knopf('Zurück', () => seiteLosZu(los), 'schlicht') : null,
   );
 }
@@ -530,6 +562,7 @@ function seiteListe(liste) {
     return zeige(titel, inhalt,
       el('p', {}, 'Es ist schon ausgelost. Damit die richtige Person diese Liste bekommt, ohne dass du etwas verrätst, schick sie an alle.'),
       el('a', { className: 'knopf haupt', href: whatsapp(listenText(liste, true)), target: '_blank', rel: 'noopener' }, 'Mit WhatsApp an alle schicken'),
+      andereApp(() => listenText(liste, true)),
       knopf('Zu den Losen', () => gehe('lose')));
   }
 
