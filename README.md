@@ -7,7 +7,8 @@ Eine einfache Wichtel-App für die ganze Familie: große Schrift, wenige Knöpfe
 3. Auslosen. Paare und frühere Auslosungen werden beachtet.
 4. Bescheid sagen. Jede Person sieht über denselben Link ihr Los und die passende Wunschliste.
 
-Mehrere Admins können gemeinsam verwalten („Zweiten Admin dazunehmen“).
+Jeder kann beliebig viele Wichteln anlegen. Die Startseite zeigt alle, die dieses Gerät kennt, mit ihrem Status.
+Wer möchte, verwaltet zu mehreren („Gemeinsam verwalten“).
 
 ## Gut zu wissen
 

@@ -87,11 +87,29 @@ function zweiGewaehlt(a, b) {
 /* ---------- Was dieses Handy sich merkt: nur die eigenen Links ---------- */
 
 const MERKER = 'wichteln-links';
+// admin: [{ geheim, gruppe }], ich: [geheim]
 function gemerkt() {
-  try { return JSON.parse(localStorage.getItem(MERKER)) || {}; } catch { return {}; }
+  let m = {};
+  try { m = JSON.parse(localStorage.getItem(MERKER)) || {}; } catch { /* dann eben leer */ }
+  // Früher merkte sich die App nur je einen Link als Text
+  const liste = (x) => (Array.isArray(x) ? x : x ? [x] : []);
+  return { admin: liste(m.admin).map((a) => (typeof a === 'string' ? { geheim: a } : a)), ich: liste(m.ich) };
 }
-function merken(neu) {
-  try { localStorage.setItem(MERKER, JSON.stringify({ ...gemerkt(), ...neu })); } catch { /* dann hilft der Link im Chat */ }
+function merkerSchreiben(m) {
+  try { localStorage.setItem(MERKER, JSON.stringify(m)); } catch { /* dann hilft der Link im Chat */ }
+}
+function merkeAdmin(geheim, gruppe) {
+  const m = gemerkt();
+  if (m.admin.some((a) => a.geheim === geheim && a.gruppe === gruppe)) return;
+  merkerSchreiben({ ...m, admin: [...m.admin.filter((a) => a.geheim !== geheim), { geheim, gruppe }] });
+}
+function merkeIch(geheim) {
+  const m = gemerkt();
+  if (!m.ich.includes(geheim)) merkerSchreiben({ ...m, ich: [...m.ich, geheim] });
+}
+function vergessen(geheimnisse) {
+  const m = gemerkt();
+  merkerSchreiben({ admin: m.admin.filter((a) => !geheimnisse.includes(a.geheim)), ich: m.ich.filter((g) => !geheimnisse.includes(g)) });
 }
 
 /* ---------- Daten ----------
@@ -100,12 +118,13 @@ function merken(neu) {
    - je Person ein eigenes Dokument mit ihrem Los (nur mit ihrem persönlichen Link lesbar)
    Wunschlisten schreibt jede Person selbst in ein eigenes Dokument der Gruppe. */
 
+const titelVon = (w) => w.titel || 'Wichteln';
 const listeVon = (gruppe, id) => `${gruppe}:${id}`;
 
 function ableiten(w) {
   const dokumente = new Map();
   if (!w) return dokumente;
-  dokumente.set(w.gruppe, { personen: w.personen.map(({ id, name }) => ({ id, name })), datum: w.datum, betrag: w.betrag, ausgelost: !!w.lose });
+  dokumente.set(w.gruppe, { titel: titelVon(w), personen: w.personen.map(({ id, name }) => ({ id, name })), datum: w.datum, betrag: w.betrag, ausgelost: !!w.lose });
   const lose = new Map(w.lose || []);
   for (const x of w.personen) dokumente.set(x.geheim, { id: x.id, name: x.name, gruppe: w.gruppe, an: lose.get(x.id) || null });
   return dokumente;
@@ -154,24 +173,91 @@ async function listenLaden(gruppe, personen) {
 
 /* ---------- Startseite ---------- */
 
-function seiteStart() {
+async function seiteStart() {
   const m = gemerkt();
+  const geheimnisse = [...m.admin.map((a) => a.geheim), ...m.ich];
+  const gelesen = await Speicher.lesen(...geheimnisse);
+  const weg = geheimnisse.filter((_, i) => !gelesen[i]);
+  if (weg.length) vergessen(weg); // wurde inzwischen gelöscht
+
+  // Je Wichteln eine Karte, auch wenn jemand Admin ist und selbst mitmacht
+  const karten = new Map();
+  const karte = (gruppe) => {
+    if (!karten.has(gruppe)) karten.set(gruppe, { gruppe, ich: [] });
+    return karten.get(gruppe);
+  };
+  gelesen.forEach((d, i) => {
+    if (!d) return;
+    const k = karte(d.wert.gruppe);
+    if (i < m.admin.length) Object.assign(k, { admin: geheimnisse[i], w: d.wert });
+    else k.ich.push({ ...d.wert, geheim: geheimnisse[i] });
+  });
+  const alle = [...karten.values()];
+  const [gruppen, listen] = await Promise.all([
+    Speicher.lesen(...alle.map((k) => k.gruppe)),
+    Promise.all(alle.map((k) => listenLaden(k.gruppe, k.w ? k.w.personen : k.ich))),
+  ]);
+
   return [
     h1('Wichteln'),
-    p('Namen eintragen, auslosen, fertig. Jeder bekommt seinen eigenen Link.'),
-    m.admin ? verweis('Mein Wichteln öffnen', 'admin=' + m.admin, 'haupt gross') : null,
-    m.ich ? verweis('Meine Wunschliste und mein Los', 'ich=' + m.ich, m.admin ? '' : 'haupt gross') : null,
-    fehlerfeld(),
-    knopf('Neues Wichteln starten', async () => {
-      if (m.admin && !confirm('Du hast schon ein Wichteln. Es bleibt bestehen, aber dieses Handy zeigt dann das neue. Fürs nächste Jahr mit denselben Personen öffne lieber dein Wichteln. Trotzdem neu anfangen?')) return;
-      const geheim = Speicher.geheimnis();
-      const wert = { gruppe: Speicher.geheimnis(), personen: [], paare: [], frueher: [], datum: '', betrag: '', lose: null, luecken: false, geschickt: {} };
-      await Speicher.schreiben([{ geheim, wert, stand: null }, ...[...ableiten(wert)].map(([g, w]) => ({ geheim: g, wert: w }))]);
-      merken({ admin: geheim });
-      location.hash = `admin=${geheim}/namen`;
-    }, m.admin || m.ich ? '' : 'haupt gross'),
+    alle.length ? null : p('Namen eintragen, auslosen, fertig. Jeder bekommt seinen eigenen Link.'),
+    alle.length ? el('ul', {}, alle.map((k, i) => {
+      const g = gruppen[i]?.wert;
+      return g ? el('li', { className: 'person' },
+        el('h2', {}, titelVon(g)),
+        statusZeilen(k, g, listen[i]).map((t) => p(t)),
+        k.admin ? verweis('Verwalten', 'admin=' + k.admin, 'haupt') : null,
+        k.ich.map((x) => verweis(
+          (x.an ? 'Wunschliste und Los' : 'Wunschliste') + (k.ich.length > 1 ? ` von ${x.name}` : ''),
+          'ich=' + x.geheim, k.admin ? '' : 'haupt'))) : null;
+    })) : null,
+    verweis('Neues Wichteln starten', 'neu', alle.length ? '' : 'haupt gross'),
   ];
 }
+
+function statusZeilen({ w, ich }, g, listen) {
+  const vorbei = g.ausgelost && g.datum && new Date(g.datum + 'T23:59:59') < new Date();
+  const zeilen = [vorbei ? '✓ Ausgelost, die Bescherung ist vorbei' : g.ausgelost ? '✓ Ausgelost' : 'Noch nicht ausgelost'];
+  if (g.datum && !vorbei) zeilen.push(`Bescherung: ${datumText(g.datum)}`);
+  if (w && w.personen.length < 3) return ['Es fehlen noch Personen'];
+  if (w && !vorbei) {
+    const anzahl = w.personen.length;
+    const eigene = ich.map((x) => x.id);
+    const offen = w.personen.filter((x) => !eigene.includes(x.id) && !(w.geschickt[x.id] >= (w.lose ? 2 : 1))).length;
+    zeilen.push(`${[...listen.values()].filter(Boolean).length} von ${anzahl} Wunschlisten sind da`);
+    if (offen) zeilen.push(w.lose ? `${offen} von ${anzahl} wissen noch nicht Bescheid` : `${offen} von ${anzahl} haben noch keinen Link`);
+  } else if (!w) {
+    for (const x of ich) if (!listen.get(x.id)) zeilen.push(ich.length > 1 ? `Die Wunschliste von ${x.name} fehlt noch` : 'Deine Wunschliste fehlt noch');
+  }
+  return zeilen;
+}
+
+function titelFormular(ueberschrift, vorher, speichern, zurueck) {
+  const titel = el('input', { type: 'text', value: vorher, maxLength: 40, autocomplete: 'off', placeholder: 'zum Beispiel: Weihnachten bei Oma' });
+  const weiter = el('button', { type: 'submit', className: 'haupt gross' }, 'Weiter');
+  return [
+    h1(ueberschrift),
+    el('form', {
+      onsubmit: (e) => {
+        e.preventDefault();
+        tun(weiter, () => {
+          const t = titel.value.trim().replace(/\s+/g, ' ');
+          if (!t) throw new Hinweis('Bitte gib dem Wichteln einen Namen.');
+          return speichern(t);
+        });
+      },
+    }, el('label', {}, 'Name des Wichtelns', titel), fehlerfeld(), weiter),
+    verweis('Zurück', zurueck, 'schlicht'),
+  ];
+}
+
+const seiteNeu = () => titelFormular('Wie soll euer Wichteln heißen?', '', async (titel) => {
+  const geheim = Speicher.geheimnis();
+  const wert = { titel, gruppe: Speicher.geheimnis(), personen: [], paare: [], frueher: [], datum: '', betrag: '', lose: null, luecken: false, geschickt: {} };
+  await Speicher.schreiben([{ geheim, wert, stand: null }, ...[...ableiten(wert)].map(([g, x]) => ({ geheim: g, wert: x }))]);
+  merkeAdmin(geheim, wert.gruppe);
+  location.hash = `admin=${geheim}/namen`;
+}, '');
 
 /* ---------- Seiten für Admins ---------- */
 
@@ -181,14 +267,22 @@ const adminSeiten = {
     const listen = await listenLaden(w.gruppe, w.personen);
     const da = [...listen.values()].filter(Boolean).length;
     const stufe = w.lose ? 2 : 1;
+    const eigene = gemerkt().ich;
     return [
-      h1(w.lose ? 'Es ist ausgelost!' : 'Unser Wichteln'),
+      h1(titelVon(w)),
+      p(w.lose ? '✓ Ausgelost' : 'Noch nicht ausgelost', 'status'),
       p(w.lose
         ? 'Sag jetzt allen Bescheid. Jeder sieht sein Los in seinem eigenen Link.'
         : 'Schick jeder Person ihren Link. Dort schreibt sie ihre Wunschliste.'),
       w.lose && w.luecken ? p('Hinweis: Nicht alle früheren Auslosungen konnten beachtet werden. Dafür sind es zu wenige Personen.', 'hinweis') : null,
       p(`${da} von ${w.personen.length} Wunschlisten sind da.`, 'status'),
       el('ul', {}, w.personen.map((x) => {
+        if (eigene.includes(x.geheim)) {
+          return el('li', { className: 'person fertig' },
+            el('h2', {}, `${x.name} (du)`),
+            p(listen.get(x.id) ? '✓ Wunschliste da' : 'Noch keine Wunschliste', 'hinweis'),
+            verweis(w.lose ? 'Meine Wunschliste und mein Los' : 'Meine Wunschliste', 'ich=' + x.geheim));
+        }
         const fertig = w.geschickt[x.id] >= stufe;
         return el('li', { className: 'person' + (fertig ? ' fertig' : '') },
           el('h2', {}, x.name),
@@ -198,7 +292,8 @@ const adminSeiten = {
       fehlerfeld(),
       w.lose ? null : verweis('Weiter zum Auslosen', hier + '/paare', 'haupt gross'),
       w.lose ? null : verweis('Personen ändern', hier + '/namen'),
-      verweis('Zweiten Admin dazunehmen', hier + '/teilen'),
+      verweis('Wichteln umbenennen', hier + '/titel'),
+      verweis('Gemeinsam verwalten', hier + '/teilen'),
       w.lose ? knopf('Nächstes Wichteln vorbereiten', async () => {
         if (!confirm('Die jetzigen Lose werden gemerkt und sind dann nicht mehr sichtbar. Mach das also erst nach der Bescherung. Jetzt weiter?')) return;
         await aendern((n) => {
@@ -217,15 +312,21 @@ const adminSeiten = {
         });
         location.hash = hier + '/namen';
       }) : null,
+      verweis('Alle meine Wichteln', '', 'schlicht'),
       knopf('Wichteln löschen', async () => {
         if (!confirm('Alles wird für alle endgültig gelöscht: Namen, Wunschlisten, Lose und frühere Auslosungen. Wirklich löschen?')) return;
         const { geheim, wert } = admin;
         await Speicher.schreiben([geheim, ...ableiten(wert).keys(), ...wert.personen.map((x) => listeVon(wert.gruppe, x.id))].map((g) => ({ geheim: g, wert: null })));
-        merken({ admin: undefined });
+        vergessen([geheim, ...wert.personen.map((x) => x.geheim)]);
         location.hash = '';
       }, 'schlicht'),
     ];
   },
+
+  titel: (w, hier) => titelFormular('Wichteln umbenennen', titelVon(w), async (titel) => {
+    await aendern((n) => { n.titel = titel; });
+    location.hash = hier;
+  }, hier),
 
   namen(w, hier) {
     if (w.lose) return adminSeiten[''](w, hier);
@@ -282,8 +383,8 @@ const adminSeiten = {
     if (!x) return seiteKaputt();
     const link = `${basis()}#ich=${x.geheim}`;
     const text = w.lose
-      ? `Hallo ${x.name}! Es ist ausgelost. Tippe hier, dann siehst du, wen du beschenkst: ${link}`
-      : `Hallo ${x.name}! Wir wichteln. Das ist dein eigener Link. Hier schreibst du deine Wunschliste und siehst später, wen du beschenkst: ${link}`;
+      ? `Hallo ${x.name}! „${titelVon(w)}“ ist ausgelost. Tippe hier, dann siehst du, wen du beschenkst: ${link}`
+      : `Hallo ${x.name}! Wir wichteln: „${titelVon(w)}“. Das ist dein eigener Link. Hier schreibst du deine Wunschliste und siehst später, wen du beschenkst: ${link}`;
     const danach = () => {
       aendern((n) => { n.geschickt[id] = n.lose ? 2 : 1; }).then(() => { location.hash = hier; }, () => {});
     };
@@ -295,6 +396,8 @@ const adminSeiten = {
       el('hr'),
       p('Oder gib der Person kurz dein Handy. Hier trägst du auch Wünsche ein, die dir jemand am Telefon sagt.'),
       verweis('Hier öffnen', 'ich=' + x.geheim),
+      el('hr'),
+      knopf(`Ich bin selbst ${x.name}`, () => { merkeIch(x.geheim); location.hash = 'ich=' + x.geheim; }),
       verweis('Zurück', hier, 'schlicht'),
     ];
   },
@@ -412,11 +515,11 @@ const adminSeiten = {
 
   teilen(w, hier) {
     return [
-      h1('Zweiten Admin dazunehmen'),
-      p('Wer diesen Link hat, kann alles mitverwalten, genau wie du. Schick ihn auch dir selbst, dann kannst du auf jedem Handy weitermachen.'),
+      h1('Gemeinsam verwalten'),
+      p('Das ist freiwillig. Wer diesen Link hat, kann alles mitverwalten, genau wie du. Schick ihn auch dir selbst, dann kannst du auf jedem Handy weitermachen.'),
       p('Schick ihn nur an Personen, denen du vertraust. Wer hier Admin ist, kann auch fremde Lose öffnen.'),
       fehlerfeld(),
-      schicken(`Hier kannst du unser Wichteln mitverwalten. Bitte nicht weiterschicken: ${basis()}#${hier}`),
+      schicken(`Hier kannst du „${titelVon(w)}“ mitverwalten. Bitte nicht weiterschicken: ${basis()}#${hier}`),
       verweis('Zurück', hier, 'schlicht'),
     ];
   },
@@ -436,10 +539,12 @@ function listeZeigen(liste) {
 }
 
 const ichSeiten = {
-  async ''({ ich, gruppe }, hier) {
-    const liste = (await listenLaden(ich.gruppe, [ich])).get(ich.id);
+  ''({ ich, gruppe, listen }, hier) {
+    const liste = listen.get(ich.id);
     const datum = gruppe.datum && datumText(gruppe.datum);
+    const verwaltet = gemerkt().admin.find((a) => a.gruppe === ich.gruppe);
     return [
+      p(titelVon(gruppe), 'schritt'),
       h1(`Hallo ${ich.name}!`),
       ich.an ? [p('Es ist ausgelost. Pass auf, dass niemand mitschaut.'), verweis('Los öffnen', hier + '/los', 'haupt gross')]
         : p('Es ist noch nicht ausgelost. Schreib schon einmal deine Wunschliste. Später siehst du über denselben Link, wen du beschenkst.'),
@@ -448,14 +553,15 @@ const ichSeiten = {
       el('section', { className: 'liste' }, el('h2', {}, 'Meine Wunschliste'), listeZeigen(liste)),
       verweis(liste ? 'Wunschliste ändern' : 'Wunschliste schreiben', hier + '/wunsch', ich.an || liste ? '' : 'haupt gross'),
       verweis('Alle Wunschlisten ansehen', hier + '/alle'),
-      gemerkt().admin ? verweis('Zur Übersicht', 'admin=' + gemerkt().admin, 'schlicht') : null,
+      verwaltet ? verweis('Zurück zum Verwalten', 'admin=' + verwaltet.geheim, 'schlicht') : null,
+      verweis('Startseite und eigenes Wichteln starten', '', 'schlicht'),
     ];
   },
 
-  async los({ ich, gruppe }, hier) {
+  los({ ich, gruppe, listen }, hier) {
     const an = gruppe.personen.find((x) => x.id === ich.an);
-    if (!an) return ichSeiten['']({ ich, gruppe }, hier);
-    const liste = (await listenLaden(ich.gruppe, [an])).get(an.id);
+    if (!an) return ichSeiten['']({ ich, gruppe, listen }, hier);
+    const liste = listen.get(an.id);
     return [
       h1(`${ich.name}, das ist dein Los`),
       el('p', { className: 'los' }, 'Du beschenkst', el('strong', {}, an.name)),
@@ -474,8 +580,8 @@ const ichSeiten = {
     ];
   },
 
-  async wunsch({ ich }, hier) {
-    const vorher = (await listenLaden(ich.gruppe, [ich])).get(ich.id) || { wuensche: '', hobbys: '' };
+  wunsch({ ich, listen }, hier) {
+    const vorher = listen.get(ich.id) || { wuensche: '', hobbys: '' };
     const wuensche = el('textarea', { value: vorher.wuensche, placeholder: 'zum Beispiel: Tee, ein Krimi, warme Socken' });
     const alt = vorher.hobbys.split(',').map((h) => h.trim()).filter(Boolean);
     const gewaehlt = new Set(alt.filter((h) => HOBBYS.includes(h)));
@@ -525,6 +631,7 @@ const seiteKaputt = () => [
 /* ---------- Welche Seite ist dran? ---------- */
 
 async function seiteFinden() {
+  if (location.hash === '#neu') return seiteNeu();
   const [, art, geheim, unterseite = '', id] = location.hash.match(/^#(admin|ich)=([\w-]{22})(?:\/(\w*)(?:\/([\w-]+))?)?$/) || [];
   if (!art) return location.hash.length > 1 ? seiteKaputt() : seiteStart();
   const hier = `${art}=${geheim}`;
@@ -532,31 +639,38 @@ async function seiteFinden() {
   if (art === 'admin') {
     const w = await adminLaden(geheim);
     if (!w) return seiteKaputt();
-    if (gemerkt().admin !== geheim) merken({ admin: geheim });
+    merkeAdmin(geheim, w.gruppe);
     return Object.hasOwn(adminSeiten, unterseite) ? adminSeiten[unterseite](w, hier, id) : seiteKaputt();
   }
 
   const [ich] = await Speicher.lesen(geheim);
   if (!ich) return seiteKaputt();
-  const [gruppe] = await Speicher.lesen(ich.wert.gruppe);
+  // Beides zugleich laden: Gruppe und die Wunschlisten, die auf den eigenen Seiten vorkommen
+  const [[gruppe], listen] = await Promise.all([
+    Speicher.lesen(ich.wert.gruppe),
+    listenLaden(ich.wert.gruppe, [ich.wert.id, ich.wert.an].filter(Boolean).map((id) => ({ id }))),
+  ]);
   if (!gruppe) return seiteKaputt();
-  // Auf dem Admin-Handy werden auch Links anderer geöffnet, die soll es sich nicht merken
-  if (!gemerkt().admin) merken({ ich: geheim });
-  return Object.hasOwn(ichSeiten, unterseite) ? ichSeiten[unterseite]({ ich: ich.wert, gruppe: gruppe.wert }, hier) : seiteKaputt();
+  // Admins öffnen auch Links anderer. Die merkt sich ihr Handy nur nach „Ich bin selbst …“.
+  if (!gemerkt().admin.some((a) => a.gruppe === ich.wert.gruppe)) merkeIch(geheim);
+  return Object.hasOwn(ichSeiten, unterseite) ? ichSeiten[unterseite]({ ich: ich.wert, gruppe: gruppe.wert, listen }, hier) : seiteKaputt();
 }
 
 let lauf = 0;
 async function weiche(still = false) {
   const nummer = ++lauf;
+  // Knöpfe der alten Seite dürfen nicht mehr auf das nächste Wichteln wirken
+  if (!still) app.inert = true;
   // Erst nach kurzer Wartezeit, damit es bei schneller Verbindung nicht flackert
   const warten = still ? 0 : setTimeout(() => app.replaceChildren(p('Einen Moment …', 'hinweis')), 400);
   let teile;
   try { teile = await seiteFinden(); } catch (e) {
-    if (still) return;
+    if (still && nummer === lauf) return;
     teile = [h1('Keine Verbindung'), p(fehlerText(e)), knopf('Noch einmal versuchen', () => weiche(), 'haupt gross')];
   } finally { clearTimeout(warten); }
   if (nummer !== lauf) return; // inzwischen wurde eine andere Seite geöffnet
   app.replaceChildren(...teile.flat().filter(Boolean));
+  app.inert = false;
   if (still) return;
   window.scrollTo(0, 0);
   const titel = app.querySelector('h1');
@@ -569,6 +683,6 @@ window.addEventListener('hashchange', () => weiche());
 // Zurück aus WhatsApp oder nach einer Pause: neue Wunschlisten und Lose zeigen,
 // aber nur auf Seiten ohne Eingabefelder.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && /^#(admin|ich)=/.test(location.hash) && !app.querySelector('input, textarea, select')) weiche(true);
+  if (!document.hidden && /^(#(admin|ich)=.*)?$/.test(location.hash) && !app.querySelector('input, textarea, select')) weiche(true);
 });
 weiche();
