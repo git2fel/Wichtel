@@ -36,7 +36,7 @@ function abgleichen() {
   try { jetzt = localStorage.getItem(SPEICHER); } catch { return; }
   if (jetzt === null || jetzt === stand) return;
   runde = laden();
-  if (/^#(namen|paare|details|frueher|lose)?$/.test(location.hash)) weiche();
+  if (/^#(namen|paare|details|frueher|lose|uebergeben)?$/.test(location.hash)) weiche();
 }
 window.addEventListener('storage', abgleichen);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) abgleichen(); });
@@ -73,6 +73,50 @@ const whatsapp = (text) => 'https://wa.me/?text=' + encodeURIComponent(text);
 const basis = () => location.href.split('#')[0];
 const sms = (text) => 'sms:?&body=' + encodeURIComponent(text); // diese Form verstehen iPhone und Android
 
+async function seiteUebergeben() {
+  const link = `${basis()}#runde=${await Logik.rundePacken(runde)}`;
+  if (location.hash !== '#uebergeben') return;
+  const text = `Hier ist unser Wichteln zum Weiterführen. Bitte nicht in die Gruppe schicken! ${link}`;
+  const meldung = el('p', { className: 'status', role: 'status' });
+  const kopieren = knopf('Link kopieren', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      meldung.textContent = '✓ Kopiert. Du kannst ihn jetzt zum Beispiel in eine E-Mail einfügen.';
+    } catch { meldung.textContent = 'Kopieren hat nicht geklappt. Bitte nimm WhatsApp.'; }
+  });
+  zeige(
+    el('h1', {}, 'Wichteln übergeben'),
+    el('p', {}, 'Schick diesen Link an die Person, die weitermachen soll, oder an dich selbst für dein neues Handy. Namen, Wunschlisten und frühere Auslosungen kommen mit.'),
+    el('p', {}, runde.lose ? 'Die Lose sind auch dabei. Schick den Link deshalb nur an diese eine Person.' : 'Schick den Link nur an diese eine Person.'),
+    nochNichtOnline(),
+    el('a', { className: 'knopf haupt gross', href: whatsapp(text), target: '_blank', rel: 'noopener' }, 'Mit WhatsApp schicken'),
+    kopieren,
+    meldung,
+    el('p', { className: 'hinweis' }, 'Danach bitte nur noch auf dem anderen Handy weitermachen. Änderungen hier kommen dort nicht mehr an.'),
+    knopf('Zur Startseite', () => gehe(''), 'schlicht'),
+  );
+}
+
+// Jemand öffnet den Link aus der Übergabe
+async function seiteUebernehmen(text) {
+  const neue = await Logik.rundeLesen(text);
+  if (location.hash !== '#runde=' + text) return;
+  if (!neue) return seiteKaputt();
+  zeige(
+    el('h1', {}, 'Dieses Wichteln weiterführen?'),
+    neue.namen.length ? el('p', {}, `Es machen mit: ${neue.namen.join(', ')}.`) : null,
+    el('p', {}, neue.lose ? 'Es ist schon ausgelost.' : 'Es ist noch nicht ausgelost.'),
+    knopf('Ja, ich mache weiter', () => {
+      if ((runde.namen.length || runde.frueher.length)
+        && !confirm('Auf diesem Handy gibt es schon ein Wichteln. Es wird mitsamt seinen früheren Auslosungen ersetzt. Trotzdem weitermachen?')) return;
+      runde = { ...neue, wuensche: Object.assign(Object.create(null), neue.wuensche) };
+      sichern();
+      gehe(runde.lose ? 'lose' : 'namen');
+    }, 'haupt gross'),
+    knopf('Nein', () => gehe(''), 'schlicht'),
+  );
+}
+
 function nochNichtOnline() {
   if (/^https?:$/.test(location.protocol) && !['localhost', '127.0.0.1'].includes(location.hostname)) return null;
   return el('p', { className: 'fehler' }, 'Achtung: Die App ist noch nicht im Internet. Verschickte Links lassen sich auf anderen Handys nicht öffnen.');
@@ -108,6 +152,7 @@ function seiteStart() {
         : 'Die eingetragenen Namen und Wunschlisten werden gelöscht. Neu anfangen?')) return;
       neuAnfangen(false);
     }, weiter ? '' : 'haupt gross'),
+    weiter || runde.frueher.length ? knopf('Auf ein anderes Handy übergeben', () => gehe('uebergeben')) : null,
     knopf('Nur meine Wunschliste schreiben', () => gehe('wunschliste'), 'schlicht'),
   );
 }
@@ -522,6 +567,8 @@ function weiche() {
     const liste = Logik.listeLesen(ziel.slice(6));
     return liste ? seiteListe(liste) : seiteKaputt();
   }
+  if (ziel.startsWith('runde=')) return seiteUebernehmen(ziel.slice(6));
+  if (ziel === 'uebergeben') return seiteUebergeben();
   if (ziel === 'wunschliste') return seiteWunschliste();
   // Nach der Auslosung nicht versehentlich zurück in die Eingabe rutschen
   if (runde.lose && ['namen', 'paare', 'details', 'frueher', 'lose'].includes(ziel)) return seiteLose();

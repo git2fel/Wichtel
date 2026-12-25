@@ -23,6 +23,7 @@ Bei einem kostenlosen GitHub-Konto muss das Repository dafür öffentlich sein.
 
 ## Gut zu wissen
 
+- Die Runde lässt sich mit „Auf ein anderes Handy übergeben“ per Link weitergeben. Das ist eine Kopie, kein laufender Abgleich.
 - Es gibt keinen Server und keine Datenbank. Die Runde liegt nur im Browser der Person, die sie organisiert;
   wird dort der Verlauf samt Websitedaten gelöscht, ist sie weg. Bereits verschickte Lose funktionieren weiter.
 - Das Los steckt im Link selbst, hinter dem `#`. Es ist nicht lesbar, aber auch nicht verschlüsselt:

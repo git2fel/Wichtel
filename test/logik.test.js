@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { auslosen, losPacken, losLesen, listePacken, listeLesen, linksKuerzen, linksFinden } = require('../logik.js');
+const { auslosen, losPacken, losLesen, listePacken, listeLesen, rundePacken, rundeLesen, linksKuerzen, linksFinden } = require('../logik.js');
 const ziehen = (...a) => auslosen(...a).lose;
 
 function pruefe(namen, paare, los) {
@@ -94,4 +94,17 @@ test('Links werden erkannt und Amazon-Links gekürzt', () => {
   assert.deepStrictEqual(linksFinden('Buch (www.a.de/x). Tee'), [
     { text: 'Buch (' }, { text: 'www.a.de/x', link: 'https://www.a.de/x' }, { text: '). Tee' }]);
   assert.deepStrictEqual(linksFinden('javascript:alert(1)'), [{ text: 'javascript:alert(1)' }]);
+});
+
+test('eine ganze Runde lässt sich übergeben', async () => {
+  const runde = {
+    begonnen: true, namen: ['Käthe', 'Ben', 'Cem'], paare: [['Ben', 'Cem']],
+    wuensche: { Käthe: { wuensche: 'Tee', hobbys: 'Garten' } }, datum: '2027-12-24', betrag: '20 €',
+    lose: null, luecken: false, verschickt: [], frueher: [{ titel: 'Wichteln 2026', lose: [['Ben', 'Käthe']] }],
+  };
+  const text = await rundePacken(runde);
+  assert.match(text, /^[\w-]+$/);
+  assert.deepStrictEqual(await rundeLesen(text), runde);
+  assert.strictEqual(await rundeLesen(text.slice(0, -8)), null);
+  assert.strictEqual(await rundeLesen(await rundePacken({ ...runde, namen: 'x' })), null);
 });
