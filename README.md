@@ -2,13 +2,19 @@
 
 Eine einfache Wichtel-App für die ganze Familie: große Schrift, wenige Knöpfe, keine Anmeldung.
 
-1. Namen eintragen
+1. Namen eintragen oder alle einladen, ihre Wunschliste zu schicken
 2. Wer sich nicht gegenseitig ziehen soll (freiwillig, z. B. Ehepaare)
 3. Datum und Höchstbetrag (freiwillig), dann auslosen
 4. Jedem sein Los per WhatsApp oder SMS schicken, oder direkt am eigenen Handy zeigen
 
 Wer ein Los bekommt, tippt nur auf den Link und dann auf „Los öffnen“.
-Einen Wunsch kann man von dort aus in die Familiengruppe schicken.
+Dort steht auch die Wunschliste der gezogenen Person.
+
+**Wunschlisten:** Freitext, Links und Hobbys zum Antippen. Die fertige Liste geht per WhatsApp oder SMS
+an die Organisation zurück; ein Tipp auf den Link übernimmt sie. Listen kann man auch für andere eintragen.
+
+**Frühere Auslosungen** merkt sich das Gerät und vermeidet Wiederholungen. Ältere lassen sich von Hand eintragen.
+Geht es mit wenigen Personen nicht auf, werden die ältesten zuerst ignoriert.
 
 ## Ins Internet stellen (GitHub Pages)
 

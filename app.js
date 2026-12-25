@@ -1,17 +1,45 @@
 'use strict';
 
 const SPEICHER = 'wichteln';
+const MEINE_LISTE = 'wichteln-meine-liste';
 const app = document.getElementById('app');
-const leer = () => ({ namen: [], paare: [], datum: '', betrag: '', lose: null, verschickt: [] });
+const HOBBYS = ['Lesen', 'Kochen', 'Backen', 'Garten', 'Musik', 'Basteln', 'Handarbeit', 'Wandern', 'Sport', 'Reisen', 'Spiele', 'Tiere'];
+const MAX_LISTE = 900; // hält Links kurz genug für SMS
 
+// wuensche: { Name: { wuensche, hobbys } }
+// frueher: [{ titel, lose: [[von, an], ...], selbst: true, wenn von Hand eingetragen }], neueste zuerst
+const leer = () => ({ begonnen: false, namen: [], paare: [], wuensche: Object.create(null), datum: '', betrag: '', lose: null, luecken: false, verschickt: [], frueher: [] });
+
+let stand = null; // zuletzt gelesener oder geschriebener Speicherinhalt
 let runde = laden();
 
 function laden() {
-  try { return { ...leer(), ...JSON.parse(localStorage.getItem(SPEICHER)) }; } catch { return leer(); }
+  try {
+    stand = localStorage.getItem(SPEICHER);
+    const r = { ...leer(), ...JSON.parse(stand) };
+    r.wuensche = Object.assign(Object.create(null), r.wuensche);
+    return r;
+  } catch { return leer(); }
 }
 function sichern() {
-  try { localStorage.setItem(SPEICHER, JSON.stringify(runde)); } catch { /* privater Modus: läuft ohne Speichern weiter */ }
+  try {
+    const neu = JSON.stringify(runde);
+    localStorage.setItem(SPEICHER, neu);
+    stand = neu;
+  } catch { /* privater Modus: läuft ohne Speichern weiter */ }
 }
+
+// Wunschlisten aus WhatsApp öffnen sich in einem neuen Tab. Ein älterer Tab muss
+// deren Änderungen übernehmen, sonst würde er sie beim nächsten Speichern überschreiben.
+function abgleichen() {
+  let jetzt = null;
+  try { jetzt = localStorage.getItem(SPEICHER); } catch { return; }
+  if (jetzt === null || jetzt === stand) return;
+  runde = laden();
+  if (/^#(namen|paare|details|frueher|lose)?$/.test(location.hash)) weiche();
+}
+window.addEventListener('storage', abgleichen);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) abgleichen(); });
 
 // Baut ein Element. Texte landen immer als Text, nie als HTML.
 function el(tag, werte = {}, ...kinder) {
@@ -42,9 +70,27 @@ function datumText(iso) {
 }
 
 const whatsapp = (text) => 'https://wa.me/?text=' + encodeURIComponent(text);
+const basis = () => location.href.split('#')[0];
 const sms = (text) => 'sms:?&body=' + encodeURIComponent(text); // diese Form verstehen iPhone und Android
 
+function nochNichtOnline() {
+  if (/^https?:$/.test(location.protocol) && !['localhost', '127.0.0.1'].includes(location.hostname)) return null;
+  return el('p', { className: 'fehler' }, 'Achtung: Die App ist noch nicht im Internet. Verschickte Links lassen sich auf anderen Handys nicht öffnen.');
+}
+
 /* ---------- Seiten für die Person, die das Wichteln organisiert ---------- */
+
+function neuAnfangen(personenBehalten) {
+  const alt = runde;
+  runde = { ...leer(), frueher: alt.frueher };
+  if (alt.lose) {
+    const jahr = (alt.datum || '').slice(0, 4) || String(new Date().getFullYear());
+    runde.frueher = [{ titel: 'Wichteln ' + jahr, lose: alt.lose }, ...alt.frueher];
+  }
+  if (personenBehalten) { runde.namen = alt.namen; runde.paare = alt.paare; }
+  sichern();
+  gehe('namen');
+}
 
 function seiteStart() {
   const weiter = runde.namen.length > 0;
@@ -52,16 +98,22 @@ function seiteStart() {
     el('h1', {}, 'Wichteln'),
     el('p', {}, 'Namen eintragen, auslosen, Lose per WhatsApp oder SMS verschicken. Fertig.'),
     weiter ? knopf(runde.lose ? 'Zu den Losen' : 'Weitermachen', () => gehe(runde.lose ? 'lose' : 'namen'), 'haupt gross') : null,
-    knopf('Neues Wichteln starten', () => {
-      if (weiter && !confirm('Das bisherige Wichteln wird gelöscht. Neu anfangen?')) return;
-      runde = leer();
-      sichern();
-      gehe('namen');
+    runde.lose
+      ? knopf('Nächstes Wichteln, gleiche Personen', () => {
+        if (confirm('Neues Wichteln beginnen? Die jetzigen Lose werden gemerkt, damit niemand wieder dieselbe Person zieht. Verschickte Links funktionieren weiter.')) neuAnfangen(true);
+      }) : null,
+    knopf(runde.lose ? 'Nächstes Wichteln, andere Personen' : 'Neues Wichteln starten', () => {
+      if (weiter && !confirm(runde.lose
+        ? 'Neues Wichteln mit anderen Personen beginnen? Die jetzigen Lose werden gemerkt.'
+        : 'Die eingetragenen Namen und Wunschlisten werden gelöscht. Neu anfangen?')) return;
+      neuAnfangen(false);
     }, weiter ? '' : 'haupt gross'),
+    knopf('Nur meine Wunschliste schreiben', () => gehe('wunschliste'), 'schlicht'),
   );
 }
 
 function seiteNamen() {
+  if (!runde.begonnen) { runde.begonnen = true; sichern(); }
   const fehler = el('p', { className: 'fehler', role: 'alert' });
   const liste = el('ul', { className: 'namen' });
   const eingabe = el('input', { type: 'text', autocomplete: 'off', autocapitalize: 'words', maxLength: 40, enterKeyHint: 'done' });
@@ -69,15 +121,22 @@ function seiteNamen() {
   function auffrischen() {
     liste.replaceChildren(...runde.namen.map((n) => el('li', {},
       el('span', {}, n),
-      el('button', {
-        type: 'button', ariaLabel: n + ' entfernen',
-        onclick: () => {
-          runde.namen = runde.namen.filter((x) => x !== n);
-          runde.paare = runde.paare.filter((p) => !p.includes(n));
-          sichern();
-          auffrischen();
-        },
-      }, 'Entfernen'))));
+      el('div', { className: 'aktionen' },
+        el('button', {
+          type: 'button', className: 'gruen', ariaLabel: 'Wunschliste von ' + n,
+          onclick: () => { if (dazu()) seiteWunschEintragen(n); },
+        }, runde.wuensche[n] ? '✓ Wunschliste' : 'Wunschliste'),
+        el('button', {
+          type: 'button', ariaLabel: n + ' entfernen',
+          onclick: () => {
+            if (runde.wuensche[n] && !confirm(`${n} mitsamt der Wunschliste entfernen?`)) return;
+            runde.namen = runde.namen.filter((x) => x !== n);
+            runde.paare = runde.paare.filter((p) => !p.includes(n));
+            delete runde.wuensche[n];
+            sichern();
+            auffrischen();
+          },
+        }, 'Entfernen')))));
   }
 
   // true, wenn das Feld leer war oder der Name übernommen wurde
@@ -96,6 +155,7 @@ function seiteNamen() {
     return true;
   }
 
+  const einladung = `Wir wichteln! Bitte tippe auf den Link und schreib deine Wunschliste: ${basis()}#wunschliste`;
   auffrischen();
   zeige(
     el('p', { className: 'schritt' }, 'Schritt 1 von 3'),
@@ -114,6 +174,12 @@ function seiteNamen() {
       }
       gehe('paare');
     }, 'haupt gross'),
+    el('hr'),
+    el('h2', {}, 'Wunschlisten einsammeln'),
+    el('p', {}, 'Schick allen eine Einladung, zum Beispiel in die Familiengruppe. Jeder schreibt seine Wunschliste und schickt sie dir zurück. Tippe dann auf den Link in der Antwort, und sie steht hier.'),
+    nochNichtOnline(),
+    el('a', { className: 'knopf', href: whatsapp(einladung), target: '_blank', rel: 'noopener' }, 'Einladen mit WhatsApp'),
+    el('a', { className: 'knopf', href: sms(einladung) }, 'Einladen per SMS'),
   );
 }
 
@@ -170,14 +236,19 @@ function seiteDetails() {
     el('p', { className: 'hinweis' }, 'Beides ist freiwillig.'),
     el('label', {}, 'Tag der Bescherung', datum),
     el('label', {}, 'Ein Geschenk kostet höchstens', betrag),
+    knopf(runde.frueher.length ? 'Frühere Auslosungen ansehen' : 'Frühere Auslosungen eintragen', () => gehe('frueher')),
+    el('p', { className: 'hinweis' }, runde.frueher.length
+      ? 'Frühere Auslosungen werden beachtet: Niemand zieht wieder dieselbe Person, solange es aufgeht.'
+      : 'Damit niemand wieder dieselbe Person zieht.'),
     fehler,
     knopf('Jetzt auslosen', () => {
-      const lose = Logik.auslosen(runde.namen, runde.paare);
-      if (!lose) {
+      const ergebnis = Logik.auslosen(runde.namen, runde.paare, runde.frueher.map((f) => f.lose));
+      if (!ergebnis) {
         fehler.textContent = 'So geht die Auslosung nicht auf. Geh zurück und entferne ein Paar oder nimm mehr Personen dazu.';
         return;
       }
-      runde.lose = [...lose];
+      runde.lose = [...ergebnis.lose];
+      runde.luecken = ergebnis.beachtet < runde.frueher.length;
       runde.verschickt = [];
       sichern();
       gehe('lose');
@@ -186,11 +257,56 @@ function seiteDetails() {
   );
 }
 
-function seiteLose() {
-  const basis = location.href.split('#')[0];
+function seiteFrueher() {
+  const fehler = el('p', { className: 'fehler', role: 'alert' });
+  const auswahl = (text) => {
+    const s = el('select', {}, el('option', { value: '' }, 'Bitte wählen'), ...runde.namen.map((n) => el('option', { value: n }, n)));
+    return [s, el('label', {}, text, s)];
+  };
+  const [von, feldVon] = auswahl('Diese Person');
+  const [an, feldAn] = auswahl('hat beschenkt');
+  const zeile = (text, name, entfernen) => el('li', {}, el('span', {}, text),
+    el('button', { type: 'button', ariaLabel: name + ' entfernen', onclick: () => { entfernen(); sichern(); seiteFrueher(); } }, 'Entfernen'));
 
+  function dazu() {
+    fehler.textContent = '';
+    if (!von.value && !an.value) return true;
+    if (!von.value || !an.value || von.value === an.value) {
+      fehler.textContent = 'Bitte zwei verschiedene Personen auswählen.';
+      return false;
+    }
+    let selbst = runde.frueher.find((f) => f.selbst);
+    if (!selbst) {
+      selbst = { titel: 'Von Hand eingetragen', selbst: true, lose: [] };
+      runde.frueher.unshift(selbst);
+    }
+    if (!selbst.lose.some(([a, b]) => a === von.value && b === an.value)) selbst.lose.push([von.value, an.value]);
+    sichern();
+    return true;
+  }
+
+  zeige(
+    el('h1', {}, 'Frühere Auslosungen'),
+    el('p', { className: 'hinweis' }, 'Auslosungen aus dieser App merkt sich dieses Gerät von selbst. Ältere kannst du hier eintragen.'),
+    runde.frueher.length ? el('ul', { className: 'namen' }, ...runde.frueher.flatMap((f) => (f.selbst
+      ? f.lose.map((l) => zeile(`${l[0]} beschenkte ${l[1]}`, `${l[0]} beschenkte ${l[1]}`, () => {
+        f.lose = f.lose.filter((x) => x !== l);
+        if (!f.lose.length) runde.frueher = runde.frueher.filter((x) => x !== f);
+      }))
+      : [zeile(`${f.titel} (${f.lose.length} Personen)`, f.titel, () => { runde.frueher = runde.frueher.filter((x) => x !== f); })]))) : null,
+    feldVon, feldAn,
+    knopf('Eintragen', () => {
+      if (!von.value && !an.value) { fehler.textContent = 'Bitte zuerst zwei Personen auswählen.'; return; }
+      if (dazu()) seiteFrueher();
+    }),
+    fehler,
+    knopf('Fertig', () => { if (dazu()) gehe('details'); }, 'haupt gross'),
+  );
+}
+
+function seiteLose() {
   function karte([von, an]) {
-    const link = basis + '#los=' + Logik.losPacken({ von, an, datum: runde.datum, betrag: runde.betrag });
+    const link = basis() + '#los=' + Logik.losPacken({ von, an, datum: runde.datum, betrag: runde.betrag, ...runde.wuensche[an] });
     const text = `Hallo ${von}! Wir wichteln. Tippe auf den Link, dann siehst du, wen du beschenkst: ${link}`;
     const fertig = runde.verschickt.includes(von);
     const merken = () => {
@@ -212,8 +328,8 @@ function seiteLose() {
   zeige(
     el('h1', {}, 'Ausgelost! Jetzt die Lose verschicken'),
     el('p', {}, 'Tippe bei jeder Person auf einen Knopf und wähle sie dann in deinen Kontakten aus. Wer gerade neben dir sitzt, kann mit „Hier zeigen“ selbst nachsehen.'),
-    /^https?:$/.test(location.protocol) && !['localhost', '127.0.0.1'].includes(location.hostname) ? null
-      : el('p', { className: 'fehler' }, 'Achtung: Die App ist noch nicht im Internet. Verschickte Links lassen sich auf anderen Handys nicht öffnen.'),
+    nochNichtOnline(),
+    runde.luecken ? el('p', { className: 'hinweis' }, 'Hinweis: Nicht alle früheren Auslosungen konnten beachtet werden. Dafür sind es zu wenige Personen.') : null,
     el('ul', {}, ...runde.lose.map(karte)),
     el('hr'),
     knopf('Etwas ändern und neu auslosen', () => {
@@ -245,42 +361,152 @@ function seiteLosOffen(los) {
     el('p', { className: 'los' }, 'Du beschenkst', el('strong', {}, los.an)),
     datum ? el('p', { className: 'daten' }, `Bescherung: ${datum}`) : null,
     los.betrag ? el('p', { className: 'daten' }, `Höchstens: ${los.betrag}`) : null,
+    los.wuensche || los.hobbys
+      ? el('section', { className: 'liste' }, el('h2', {}, `Wunschliste von ${los.an}`), ...listeZeigen(los))
+      : el('p', { className: 'hinweis' }, `${los.an} hat noch keine Wunschliste geschickt.`),
     el('p', {}, 'Bitte nicht weitersagen!'),
     knopf('Los wieder verdecken', () => seiteLosZu(los), 'haupt'),
     el('hr'),
-    knopf('Ich möchte mir etwas wünschen', () => seiteWunsch(los)),
+    knopf('Meine eigene Wunschliste', () => seiteWunschliste(los)),
   );
 }
 
-function seiteWunsch(los) {
+/* ---------- Wunschlisten ---------- */
+
+function listeZeigen({ wuensche, hobbys }) {
+  const text = (t) => el('p', { className: 'freitext' }, ...Logik.linksFinden(t).map((s) => (s.link
+    ? el('a', { href: s.link, target: '_blank', rel: 'noopener noreferrer' }, s.text) : s.text)));
+  return [
+    wuensche ? el('h3', {}, 'Wünsche') : null, wuensche ? text(wuensche) : null,
+    hobbys ? el('h3', {}, 'Hobbys und Interessen') : null, hobbys ? text(hobbys) : null,
+  ];
+}
+
+// Die Eingabefelder. lesen() liefert { wuensche, hobbys } oder null und zeigt dann selbst den Fehler.
+function wunschFelder(vorher = {}) {
   const fehler = el('p', { className: 'fehler', role: 'alert' });
-  const feld = el('textarea', { maxLength: 500 });
-  const senden = (adresse) => (e) => {
-    const wunsch = feld.value.trim();
-    if (!wunsch) {
-      e.preventDefault();
-      fehler.textContent = 'Bitte zuerst einen Wunsch eintragen.';
-      feld.focus();
-      return;
-    }
-    fehler.textContent = '';
-    e.currentTarget.href = adresse(`Wichteln: ${los.von} wünscht sich: ${wunsch}`);
-  };
-  zeige(
-    el('h1', {}, 'Was wünschst du dir?'),
-    el('p', {}, 'Schick deinen Wunsch an alle, am besten in eure gemeinsame WhatsApp-Gruppe. So erfährt ihn auch dein Wichtel.'),
-    el('label', {}, 'Mein Wunsch', feld),
+  const wuensche = el('textarea', { value: vorher.wuensche || '', placeholder: 'zum Beispiel: Tee, ein Krimi, warme Socken' });
+  const alt = (vorher.hobbys || '').split(',').map((h) => h.trim()).filter(Boolean);
+  const chips = HOBBYS.map((h) => {
+    const c = knopf(h, () => {
+      c.setAttribute('aria-pressed', String(c.getAttribute('aria-pressed') !== 'true'));
+      fehlerWeg();
+    }, 'chip');
+    c.setAttribute('aria-pressed', String(alt.includes(h)));
+    return c;
+  });
+  const sonst = el('input', { type: 'text', value: alt.filter((h) => !HOBBYS.includes(h)).join(', ') });
+  return {
     fehler,
-    el('a', { className: 'knopf haupt', href: '#', target: '_blank', rel: 'noopener', onclick: senden(whatsapp) }, 'Mit WhatsApp schicken'),
-    el('a', { className: 'knopf', href: '#', onclick: senden(sms) }, 'Per SMS schicken'),
-    knopf('Zurück', () => seiteLosZu(los), 'schlicht'),
+    teile: [
+      el('label', {}, 'Das wünsche ich mir', wuensche),
+      el('p', { className: 'hinweis' }, 'Schreib einfach drauflos. Du kannst auch Links aus dem Internet einfügen.'),
+      el('h2', { id: 'hobbys' }, 'Das mache ich gern'),
+      el('div', { className: 'chips', role: 'group', 'aria-labelledby': 'hobbys' }, ...chips),
+      el('label', {}, 'Sonst noch etwas?', sonst),
+      fehler,
+    ],
+    lesen() {
+      const liste = {
+        wuensche: Logik.linksKuerzen(wuensche.value.trim()),
+        hobbys: [...chips.filter((c) => c.getAttribute('aria-pressed') === 'true').map((c) => c.textContent), sonst.value.trim()].filter(Boolean).join(', '),
+      };
+      fehler.textContent = '';
+      if (!liste.wuensche && !liste.hobbys) fehler.textContent = 'Bitte schreib einen Wunsch oder tippe an, was du gern machst.';
+      else if (liste.wuensche.length + liste.hobbys.length > MAX_LISTE) fehler.textContent = 'Die Liste ist zu lang zum Verschicken. Bitte kürze sie etwas, oft liegt es an langen Links.';
+      return fehler.textContent ? null : liste;
+    },
+  };
+}
+
+function listenText(liste, mitInhalt) {
+  const link = `${basis()}#liste=${Logik.listePacken(liste)}`;
+  if (!mitInhalt) return `Wunschliste von ${liste.name}: ${link}`;
+  return [`Wunschliste von ${liste.name}`, liste.wuensche, liste.hobbys && `Macht gern: ${liste.hobbys}`, `Hier antippen: ${link}`].filter(Boolean).join('\n\n');
+}
+
+// Für alle, die mitmachen: eigene Wunschliste schreiben und verschicken.
+// Mit los: nach der Auslosung, dann soll sie an alle gehen.
+function seiteWunschliste(los) {
+  let gemerkt = null;
+  try { gemerkt = JSON.parse(localStorage.getItem(MEINE_LISTE)); } catch { /* dann eben leer */ }
+  if (los && gemerkt && gemerkt.name !== los.von) gemerkt = null;
+  const name = el('input', { type: 'text', autocomplete: 'given-name', maxLength: 40, value: los ? los.von : (gemerkt?.name || '') });
+  const felder = wunschFelder(gemerkt || {});
+
+  const senden = (adresse, mitInhalt) => (e) => {
+    const n = name.value.trim().replace(/\s+/g, ' ');
+    const inhalt = felder.lesen();
+    if (inhalt && !n) felder.fehler.textContent = 'Bitte trag oben deinen Namen ein.';
+    if (!inhalt || !n) { e.preventDefault(); return; }
+    const liste = { name: n, ...inhalt };
+    try { localStorage.setItem(MEINE_LISTE, JSON.stringify(liste)); } catch { /* nicht schlimm */ }
+    e.currentTarget.href = adresse(listenText(liste, mitInhalt));
+  };
+
+  zeige(
+    el('h1', {}, 'Meine Wunschliste'),
+    los ? null : el('label', {}, 'Mein Name', name),
+    ...felder.teile,
+    el('p', {}, los
+      ? 'Schick sie an alle, am besten in eure gemeinsame Gruppe. So sieht sie auch die Person, die dich beschenkt.'
+      : 'Schick sie an die Person, die dich eingeladen hat.'),
+    el('a', { className: 'knopf haupt gross', href: '#', target: '_blank', rel: 'noopener', onclick: senden(whatsapp, true) }, 'Mit WhatsApp schicken'),
+    el('a', { className: 'knopf', href: '#', onclick: senden(sms, false) }, 'Per SMS schicken'),
+    los ? knopf('Zurück', () => seiteLosZu(los), 'schlicht') : null,
   );
+}
+
+// Für die Organisation: Liste für jemanden eintragen, zum Beispiel am Telefon
+function seiteWunschEintragen(name) {
+  const felder = wunschFelder(runde.wuensche[name]);
+  zeige(
+    el('h1', {}, `Wunschliste von ${name}`),
+    ...felder.teile,
+    knopf('Speichern', () => {
+      const liste = felder.lesen();
+      if (!liste) return;
+      runde.wuensche[name] = liste;
+      sichern();
+      seiteNamen();
+    }, 'haupt gross'),
+    runde.wuensche[name] ? knopf('Wunschliste löschen', () => { delete runde.wuensche[name]; sichern(); seiteNamen(); }) : null,
+    knopf('Zurück', seiteNamen, 'schlicht'),
+  );
+}
+
+// Jemand öffnet den Link zu einer Wunschliste
+function seiteListe(liste) {
+  const inhalt = el('section', { className: 'liste' }, ...listeZeigen(liste).filter(Boolean));
+  const titel = el('h1', {}, `Wunschliste von ${liste.name}`);
+  if (!runde.begonnen) return zeige(titel, inhalt);
+
+  if (runde.lose) {
+    return zeige(titel, inhalt,
+      el('p', {}, 'Es ist schon ausgelost. Damit die richtige Person diese Liste bekommt, ohne dass du etwas verrätst, schick sie an alle.'),
+      el('a', { className: 'knopf haupt', href: whatsapp(listenText(liste, true)), target: '_blank', rel: 'noopener' }, 'Mit WhatsApp an alle schicken'),
+      knopf('Zu den Losen', () => gehe('lose')));
+  }
+
+  const treffer = runde.namen.find((n) => n.toLowerCase() === liste.name.toLowerCase());
+  const wer = el('select', {}, el('option', { value: '' }, `${liste.name} (neu dazunehmen)`), ...runde.namen.map((n) => el('option', { value: n }, n)));
+  zeige(titel, inhalt,
+    treffer || !runde.namen.length ? null : el('label', {}, 'Wer ist das?', wer),
+    knopf('In mein Wichteln übernehmen', () => {
+      const name = treffer || wer.value || liste.name;
+      if (runde.wuensche[name] && !confirm(`Von ${name} gibt es schon eine Wunschliste. Durch diese ersetzen?`)) return;
+      if (!runde.namen.includes(name)) runde.namen.push(name);
+      runde.wuensche[name] = { wuensche: liste.wuensche, hobbys: liste.hobbys };
+      sichern();
+      gehe('namen');
+    }, 'haupt gross'),
+    knopf('Nicht übernehmen', () => gehe('namen'), 'schlicht'));
 }
 
 function seiteKaputt() {
   zeige(
     el('h1', {}, 'Dieser Link ist unvollständig'),
-    el('p', {}, 'Bitte die Person, die das Wichteln organisiert, dir den Link noch einmal zu schicken.'),
+    el('p', {}, 'Bitte lass dir den Link noch einmal schicken.'),
   );
 }
 
@@ -292,13 +518,22 @@ function weiche() {
     const los = Logik.losLesen(ziel.slice(4));
     return los ? seiteLosZu(los) : seiteKaputt();
   }
+  if (ziel.startsWith('liste=')) {
+    const liste = Logik.listeLesen(ziel.slice(6));
+    return liste ? seiteListe(liste) : seiteKaputt();
+  }
+  if (ziel === 'wunschliste') return seiteWunschliste();
   // Nach der Auslosung nicht versehentlich zurück in die Eingabe rutschen
-  if (runde.lose && ['namen', 'paare', 'details', 'lose'].includes(ziel)) return seiteLose();
+  if (runde.lose && ['namen', 'paare', 'details', 'frueher', 'lose'].includes(ziel)) return seiteLose();
   if (ziel === 'namen') return seiteNamen();
   if (ziel === 'paare' && runde.namen.length >= 3) return seitePaare();
   if (ziel === 'details' && runde.namen.length >= 3) return seiteDetails();
+  if (ziel === 'frueher' && runde.namen.length >= 3) return seiteFrueher();
   return seiteStart();
 }
 
+// Fehlermeldungen verschwinden, sobald jemand weitermacht
+const fehlerWeg = () => app.querySelectorAll('.fehler[role=alert]').forEach((f) => { f.textContent = ''; });
+app.addEventListener('input', fehlerWeg);
 window.addEventListener('hashchange', weiche);
 weiche();
