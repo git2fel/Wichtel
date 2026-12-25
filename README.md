@@ -33,3 +33,15 @@ Bei einem kostenlosen GitHub-Konto muss das Repository dafür öffentlich sein.
 ## Entwicklung
 
 Kein Build nötig. Lokal starten: `python3 -m http.server`. Tests: `node --test`.
+
+## Online-Version (Ordner `neu/`, noch nicht eingerichtet)
+
+Jede Person bekommt einen eigenen Link für Wunschliste und Los, mehrere Admins können gemeinsam verwalten.
+Die Daten liegen verschlüsselt in Firestore; der Schlüssel steht nur in den Links. Wer einen Admin-Link hat, kann alles sehen.
+
+Einrichten:
+
+1. Auf <https://console.firebase.google.com> ein Projekt anlegen (ohne Google Analytics, Tarif „Spark“).
+2. Firestore Database anlegen: Standort in Europa, Produktionsmodus, Datenbank-ID `(default)`.
+3. Im Reiter „Regeln“ den Inhalt von `firestore.rules` einfügen und veröffentlichen.
+4. Die Projekt-ID in `neu/konfig.js` eintragen.
