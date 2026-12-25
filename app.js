@@ -237,9 +237,9 @@ function statusZeilen({ w, ich }, g, listen) {
   return zeilen;
 }
 
-function titelFormular(ueberschrift, vorher, speichern, zurueck) {
+function titelFormular(ueberschrift, vorher, speichern, zurueck, knopfText = 'Weiter') {
   const titel = el('input', { type: 'text', value: vorher, maxLength: 40, autocomplete: 'off', placeholder: 'zum Beispiel: Weihnachten bei Oma' });
-  const weiter = el('button', { type: 'submit', className: 'haupt gross' }, 'Weiter');
+  const weiter = el('button', { type: 'submit', className: 'haupt gross' }, knopfText);
   return [
     h1(ueberschrift),
     el('form', {
@@ -275,6 +275,7 @@ const adminSeiten = {
     const eigene = gemerkt().ich;
     return [
       h1(titelVon(w)),
+      verweis('Titel ändern', hier + '/titel', 'schlicht klein'),
       p(w.lose ? '✓ Ausgelost' : 'Noch nicht ausgelost', 'status'),
       p(w.lose
         ? 'Sag jetzt allen Bescheid. Jeder sieht sein Los in seinem eigenen Link.'
@@ -297,7 +298,7 @@ const adminSeiten = {
       fehlerfeld(),
       w.lose ? null : verweis('Weiter zum Auslosen', hier + '/paare', 'haupt gross'),
       w.lose ? null : verweis('Personen ändern', hier + '/namen'),
-      verweis('Wichteln umbenennen', hier + '/titel'),
+      w.lose ? null : verweis('Frühere Auslosungen', hier + '/frueher'),
       verweis('Gemeinsam verwalten', hier + '/teilen'),
       w.lose ? knopf('Nächstes Wichteln vorbereiten', async () => {
         if (!confirm('Die jetzigen Lose werden gemerkt und sind dann nicht mehr sichtbar. Mach das also erst nach der Bescherung. Jetzt weiter?')) return;
@@ -328,10 +329,10 @@ const adminSeiten = {
     ];
   },
 
-  titel: (w, hier) => titelFormular('Wichteln umbenennen', titelVon(w), async (titel) => {
+  titel: (w, hier) => titelFormular('Titel ändern', titelVon(w), async (titel) => {
     await aendern((n) => { n.titel = titel; });
     location.hash = hier;
-  }, hier),
+  }, hier, 'Speichern'),
 
   namen(w, hier) {
     if (w.lose) return adminSeiten[''](w, hier);
@@ -380,6 +381,13 @@ const adminSeiten = {
         if (admin.wert.personen.length < 3) throw new Hinweis('Es müssen mindestens 3 Personen mitmachen.');
         location.hash = hier;
       }, 'haupt gross'),
+      el('hr'),
+      p('Habt ihr früher schon gewichtelt? Dann zieht niemand wieder dieselbe Person.', 'hinweis'),
+      knopf('Frühere Auslosungen eintragen', async () => {
+        await dazu();
+        if (admin.wert.personen.length < 2) throw new Hinweis('Bitte trag zuerst die Namen ein.');
+        location.hash = hier + '/frueher/namen';
+      }),
     ];
   },
 
@@ -457,7 +465,7 @@ const adminSeiten = {
       el('label', {}, 'Ein Geschenk kostet höchstens', betrag),
       knopf(w.frueher.length ? 'Frühere Auslosungen ansehen' : 'Frühere Auslosungen eintragen', async () => {
         await aendern(uebernehmen);
-        location.hash = hier + '/frueher';
+        location.hash = hier + '/frueher/auslosen';
       }),
       p(w.frueher.length
         ? 'Frühere Auslosungen werden beachtet: Niemand zieht wieder dieselbe Person, solange es aufgeht.'
@@ -478,7 +486,9 @@ const adminSeiten = {
     ];
   },
 
-  frueher(w, hier) {
+  // zurueck: von welcher Seite man kam
+  frueher(w, hier, zurueck) {
+    const ziel = ['namen', 'auslosen'].includes(zurueck) ? `${hier}/${zurueck}` : hier;
     const [von, feldVon] = personenWahl(w.personen, 'Diese Person');
     const [an, feldAn] = personenWahl(w.personen, 'hat beschenkt');
     const name = (id) => w.personen.find((x) => x.id === id)?.name;
@@ -514,7 +524,7 @@ const adminSeiten = {
         await weiche();
       }),
       fehlerfeld(),
-      knopf('Fertig', async () => { await dazu(); location.hash = hier + '/auslosen'; }, 'haupt gross'),
+      knopf('Fertig', async () => { await dazu(); location.hash = ziel; }, 'haupt gross'),
     ];
   },
 

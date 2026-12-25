@@ -50,6 +50,7 @@ button, .knopf {
 }
 .haupt { background: var(--tanne); color: #fff; }
 .gross { min-height: 4.2rem; font-size: 1.2rem; }
+.klein { min-height: 2.4rem; width: auto; align-self: flex-start; padding: .2rem 0; font-size: .9rem; }
 .schlicht { border-color: transparent; background: transparent; text-decoration: underline; }
 button:active, .knopf:active { transform: translateY(1px); }
 :focus-visible { outline: 4px solid #d98a00; outline-offset: 2px; }
