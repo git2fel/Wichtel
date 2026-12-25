@@ -81,11 +81,6 @@ ul { list-style: none; margin: 0; padding: 0; }
 .namen span { overflow-wrap: anywhere; min-width: 0; font-size: 1.1rem; }
 .namen button { width: auto; min-height: 2.6rem; font-size: .9rem; color: var(--beere); border-color: transparent; background: transparent; text-decoration: underline; padding: .3rem .4rem; }
 
-.namen li:has(.aktionen) { flex-direction: column; align-items: stretch; gap: 0; }
-.aktionen { display: flex; justify-content: space-between; }
-.namen .aktionen button { padding-left: 0; padding-right: 0; }
-.namen .gruen { color: var(--tanne); }
-
 h2 { font-size: 1.25rem; line-height: 1.2; margin: 0; overflow-wrap: anywhere; }
 h3 { font-size: 1rem; margin: 0; color: var(--leise); }
 .liste { background: #fff; border: 2px solid #c3cfc9; border-radius: .6rem; padding: .9rem; display: flex; flex-direction: column; gap: .5rem; }
@@ -106,7 +101,6 @@ input, textarea, select { font-weight: 400; }
 .person h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
 .person.fertig { background: var(--tanne-hell); border-color: var(--tanne); }
 .status { font-weight: 650; color: var(--tanne); }
-.zwei { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: .6rem; }
 
 .los {
   background: var(--beere);
@@ -116,7 +110,6 @@ input, textarea, select { font-weight: 400; }
   text-align: center;
 }
 .los strong { display: block; font-size: 2.4rem; line-height: 1.15; margin-top: .3rem; overflow-wrap: anywhere; }
-.daten { font-size: 1.1rem; }
 hr { width: 100%; border: 0; border-top: 1px solid #c3cfc9; margin: .5rem 0; }
 @media (prefers-reduced-motion: no-preference) {
   .los { animation: auf .35s ease-out; }
