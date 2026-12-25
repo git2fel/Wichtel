@@ -64,9 +64,33 @@
     return new Map([...schenktAn].map(([an, von]) => [von, an]));
   }
 
-  // Amazon-Links sind oft riesig. Die Produktnummer genügt.
+  // Amazon-Links sind oft riesig. Produktname und Produktnummer genügen.
+  // Bei allen anderen fällt nur weg, was allein der Werbung dient.
   function linksKuerzen(text) {
-    return text.replace(/(https?:\/\/(?:www\.)?amazon\.[a-z.]+)\/(?:[^\s?#]*\/)?(?:dp|gp\/product)\/([A-Z0-9]{10})(?![A-Z0-9])\S*/g, '$1/dp/$2');
+    return text
+      .replace(/(https?:\/\/(?:www\.)?amazon\.[a-z.]+)\/(?:([^\s?#]*)\/)?(?:dp|gp\/product)\/([A-Z0-9]{10})(?![A-Z0-9])\S*/g, (_, shop, pfad, nummer) => {
+        const name = (pfad || '').split('/').pop();
+        return `${shop}/${name.length > 3 ? name + '/' : ''}dp/${nummer}`;
+      })
+      .replace(/https?:\/\/[^\s<>"]+/g, (link) => link
+        .replace(/([?&])(?:(?:utm_\w+|gclid|fbclid|msclkid)=[^&#\s]*&?)+/g, '$1').replace(/[?&](?=#|$)/, ''));
+  }
+
+  // Lesbare Beschriftung für einen Link: Produktname aus der Adresse, sonst null, und der Shop.
+  function linkBeschriften(link) {
+    let url;
+    try { url = new URL(link); } catch { return { name: null, shop: link }; }
+    let name = null;
+    let meiste = 1;
+    for (const stueck of url.pathname.split('/')) {
+      let klar = stueck;
+      try { klar = decodeURIComponent(stueck); } catch { /* dann eben unverändert */ }
+      const worte = klar.replace(/\.\w{2,5}$/, '').split(/[-_+ ]+/).filter(Boolean);
+      const echte = worte.filter((w) => /^\p{L}{3,}$/u.test(w)).length;
+      if (echte > meiste) { meiste = echte; name = worte.join(' '); }
+    }
+    if (name && name.length > 60) name = name.slice(0, 57).trimEnd() + '…';
+    return { name: name && name[0].toUpperCase() + name.slice(1), shop: url.hostname.replace(/^www\./, '') };
   }
 
   // Zerlegt Text in Stücke: { text } oder { text, link }
@@ -83,7 +107,7 @@
     return teile;
   }
 
-  const logik = { auslosen, linksKuerzen, linksFinden };
+  const logik = { auslosen, linksKuerzen, linkBeschriften, linksFinden };
   if (typeof module !== 'undefined') module.exports = logik;
   else root.Logik = logik;
 })(this);

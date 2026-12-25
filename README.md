@@ -3,7 +3,8 @@
 Eine einfache Wichtel-App für die ganze Familie: große Schrift, wenige Knöpfe, keine Anmeldung.
 
 1. Namen eintragen.
-2. Jeder Person ihren eigenen Link schicken (WhatsApp, SMS, Threema …). Dort schreibt sie ihre Wunschliste.
+2. Jeder Person ihren eigenen Link schicken (WhatsApp, SMS, Threema …). Dort schreibt sie ihre Wunschliste,
+   auch mit Links und bis zu drei Fotos.
 3. Auslosen. Paare und frühere Auslosungen werden beachtet.
 4. Bescheid sagen. Jede Person sieht über denselben Link ihr Los und die passende Wunschliste.
 

@@ -2,6 +2,8 @@
 
 const HOBBYS = ['Lesen', 'Kochen', 'Backen', 'Garten', 'Musik', 'Basteln', 'Handarbeit', 'Wandern', 'Sport', 'Reisen', 'Spiele', 'Tiere'];
 const MAX_LISTE = 5000;
+const MAX_FOTOS = 3;
+const MAX_FOTO_ZEICHEN = 148000; // passt verschlüsselt unter die Grenze in firestore.rules
 const app = document.getElementById('app');
 
 class Hinweis extends Error {} // Text, den die Person lesen soll
@@ -120,6 +122,9 @@ function vergessen(geheimnisse) {
 
 const titelVon = (w) => w.titel || 'Wichteln';
 const listeVon = (gruppe, id) => `${gruppe}:${id}`;
+// Jede Person hat feste Plätze für Fotos. So lassen sie sich löschen, ohne die Liste zu kennen.
+const fotoVon = (gruppe, id, platz) => `${gruppe}:${id}:foto${platz}`;
+const allesVon = (gruppe, id) => [listeVon(gruppe, id), ...Array.from({ length: MAX_FOTOS }, (_, i) => fotoVon(gruppe, id, i))];
 
 function ableiten(w) {
   const dokumente = new Map();
@@ -152,7 +157,7 @@ async function aendern(aenderung) {
       if (JSON.stringify(vorher.get(g)) !== JSON.stringify(wert)) aufgaben.push({ geheim: g, wert });
     }
     for (const [g, wert] of vorher) {
-      if (!nachher.has(g)) aufgaben.push({ geheim: g, wert: null }, { geheim: listeVon(alt.gruppe, wert.id), wert: null });
+      if (!nachher.has(g)) aufgaben.push(...[g, ...allesVon(alt.gruppe, wert.id)].map((x) => ({ geheim: x, wert: null })));
     }
     try {
       const [neuerStand] = await Speicher.schreiben(aufgaben);
@@ -316,7 +321,7 @@ const adminSeiten = {
       knopf('Wichteln löschen', async () => {
         if (!confirm('Alles wird für alle endgültig gelöscht: Namen, Wunschlisten, Lose und frühere Auslosungen. Wirklich löschen?')) return;
         const { geheim, wert } = admin;
-        await Speicher.schreiben([geheim, ...ableiten(wert).keys(), ...wert.personen.map((x) => listeVon(wert.gruppe, x.id))].map((g) => ({ geheim: g, wert: null })));
+        await Speicher.schreiben([geheim, ...ableiten(wert).keys(), ...wert.personen.flatMap((x) => allesVon(wert.gruppe, x.id))].map((g) => ({ geheim: g, wert: null })));
         vergessen([geheim, ...wert.personen.map((x) => x.geheim)]);
         location.hash = '';
       }, 'schlicht'),
@@ -527,14 +532,72 @@ const adminSeiten = {
 
 /* ---------- Seiten für alle, die mitmachen ---------- */
 
-function listeZeigen(liste) {
+function linkKnopf(link) {
+  const { name, shop } = Logik.linkBeschriften(link);
+  return el('a', { className: 'link', href: link, target: '_blank', rel: 'noopener noreferrer' },
+    el('strong', {}, name || 'Geschenk ansehen'), el('span', {}, shop));
+}
+
+// Text mit Links: Jeder Link wird zu einem Knopf an seiner Stelle.
+const freitext = (text) => el('div', { className: 'freitext' }, Logik.linksFinden(text).map((s) => (
+  s.link ? linkKnopf(s.link) : s.text.trim() && el('p', {}, s.text.trim()))));
+
+/* Fotos: eigenes Dokument je Foto, geladen erst, wenn es ins Bild kommt.
+   Eintrag in der Liste: { platz, version } */
+const fotoSpeicher = new Map();
+const fotoSchluessel = (gruppe, id, f) => `${fotoVon(gruppe, id, f.platz)}:${f.version}`;
+const sichtbar = new IntersectionObserver((eintraege) => {
+  for (const e of eintraege) if (e.isIntersecting) { sichtbar.unobserve(e.target); e.target.laden(); }
+}, { rootMargin: '300px' });
+
+function fotoZeigen(gruppe, id, f) {
+  const rahmen = el('div', { className: 'foto' });
+  const zeigen = (daten) => rahmen.replaceChildren(el('img', { src: daten, alt: 'Foto zum Wunsch' }));
+  const merk = fotoSchluessel(gruppe, id, f);
+  if (fotoSpeicher.has(merk)) { zeigen(fotoSpeicher.get(merk)); return rahmen; }
+  rahmen.append(p('Foto wird geladen …', 'hinweis'));
+  rahmen.laden = async () => {
+    try {
+      const [d] = await Speicher.lesen(fotoVon(gruppe, id, f.platz));
+      if (!/^data:image\/jpeg;base64,/.test(d?.wert)) throw new Error('Foto fehlt');
+      fotoSpeicher.set(merk, d.wert);
+      zeigen(d.wert);
+    } catch { rahmen.replaceChildren(p('Das Foto konnte nicht geladen werden.', 'hinweis')); }
+  };
+  sichtbar.observe(rahmen);
+  return rahmen;
+}
+
+// Verkleinert ein Bild, bis es in den Speicher passt. Ort und andere Zusatzdaten fallen dabei weg.
+async function fotoVerkleinern(datei) {
+  const adresse = URL.createObjectURL(datei);
+  try {
+    const bild = new Image();
+    bild.src = adresse;
+    try { await bild.decode(); } catch { throw new Hinweis('Dieses Bild lässt sich nicht öffnen. Mach am besten einen Screenshot davon und nimm den.'); }
+    for (const seite of [1400, 1100, 850, 650, 450]) {
+      const mass = Math.min(1, seite / Math.max(bild.naturalWidth, bild.naturalHeight));
+      const flaeche = el('canvas', { width: Math.max(1, Math.round(bild.naturalWidth * mass)), height: Math.max(1, Math.round(bild.naturalHeight * mass)) });
+      const stift = flaeche.getContext('2d');
+      stift.fillStyle = '#fff';
+      stift.fillRect(0, 0, flaeche.width, flaeche.height);
+      stift.drawImage(bild, 0, 0, flaeche.width, flaeche.height);
+      for (const guete of [0.82, 0.68, 0.55]) {
+        const daten = flaeche.toDataURL('image/jpeg', guete);
+        if (daten.length <= MAX_FOTO_ZEICHEN) return daten;
+      }
+    }
+    throw new Hinweis('Dieses Bild ist zu groß. Bitte nimm ein anderes.');
+  } finally { URL.revokeObjectURL(adresse); }
+}
+
+function listeZeigen(liste, gruppe, id) {
   if (!liste) return [p('Noch keine Wunschliste.', 'hinweis')];
-  const kurz = (t) => (t.length > 60 ? t.slice(0, 57) + '…' : t);
-  const text = (t) => el('p', { className: 'freitext' }, Logik.linksFinden(t).map((s) => (s.link
-    ? el('a', { href: s.link, target: '_blank', rel: 'noopener noreferrer' }, kurz(s.text)) : s.text)));
   return [
-    liste.wuensche ? [el('h3', {}, 'Wünsche'), text(liste.wuensche)] : null,
-    liste.hobbys ? [el('h3', {}, 'Hobbys und Interessen'), text(liste.hobbys)] : null,
+    liste.wuensche || liste.fotos?.length ? el('h3', {}, 'Wünsche') : null,
+    liste.wuensche ? freitext(liste.wuensche) : null,
+    ...(liste.fotos || []).map((f) => fotoZeigen(gruppe, id, f)),
+    liste.hobbys ? [el('h3', {}, 'Hobbys und Interessen'), freitext(liste.hobbys)] : null,
   ].flat();
 }
 
@@ -550,7 +613,7 @@ const ichSeiten = {
         : p('Es ist noch nicht ausgelost. Schreib schon einmal deine Wunschliste. Später siehst du über denselben Link, wen du beschenkst.'),
       datum ? p(`Bescherung: ${datum}`) : null,
       gruppe.betrag ? p(`Ein Geschenk kostet höchstens: ${gruppe.betrag}`) : null,
-      el('section', { className: 'liste' }, el('h2', {}, 'Meine Wunschliste'), listeZeigen(liste)),
+      el('section', { className: 'liste' }, el('h2', {}, 'Meine Wunschliste'), listeZeigen(liste, ich.gruppe, ich.id)),
       verweis(liste ? 'Wunschliste ändern' : 'Wunschliste schreiben', hier + '/wunsch', ich.an || liste ? '' : 'haupt gross'),
       verweis('Alle Wunschlisten ansehen', hier + '/alle'),
       verwaltet ? verweis('Zurück zum Verwalten', 'admin=' + verwaltet.geheim, 'schlicht') : null,
@@ -565,7 +628,7 @@ const ichSeiten = {
     return [
       h1(`${ich.name}, das ist dein Los`),
       el('p', { className: 'los' }, 'Du beschenkst', el('strong', {}, an.name)),
-      el('section', { className: 'liste' }, el('h2', {}, `Wunschliste von ${an.name}`), listeZeigen(liste)),
+      el('section', { className: 'liste' }, el('h2', {}, `Wunschliste von ${an.name}`), listeZeigen(liste, ich.gruppe, an.id)),
       p('Bitte nicht weitersagen!'),
       verweis('Los wieder verdecken', hier, 'haupt'),
     ];
@@ -575,7 +638,7 @@ const ichSeiten = {
     const listen = await listenLaden(ich.gruppe, gruppe.personen);
     return [
       h1('Alle Wunschlisten'),
-      gruppe.personen.map((x) => el('section', { className: 'liste' }, el('h2', {}, x.name), listeZeigen(listen.get(x.id)))),
+      gruppe.personen.map((x) => el('section', { className: 'liste' }, el('h2', {}, x.name), listeZeigen(listen.get(x.id), ich.gruppe, x.id))),
       verweis('Zurück', hier, 'haupt'),
     ];
   },
@@ -583,6 +646,47 @@ const ichSeiten = {
   wunsch({ ich, listen }, hier) {
     const vorher = listen.get(ich.id) || { wuensche: '', hobbys: '' };
     const wuensche = el('textarea', { value: vorher.wuensche, placeholder: 'zum Beispiel: Tee, ein Krimi, warme Socken' });
+    const vorschau = el('div', { className: 'freitext' });
+    const vorschauen = () => vorschau.replaceChildren(...Logik.linksFinden(Logik.linksKuerzen(wuensche.value)).filter((x) => x.link).map((x) => linkKnopf(x.link)));
+    wuensche.addEventListener('input', vorschauen);
+    // Eingefügte Links gleich kürzen, damit die Liste lesbar bleibt
+    wuensche.addEventListener('paste', () => setTimeout(() => {
+      const kurz = Logik.linksKuerzen(wuensche.value);
+      if (kurz === wuensche.value) return;
+      const vomEnde = wuensche.value.length - wuensche.selectionEnd;
+      wuensche.value = kurz;
+      wuensche.selectionEnd = wuensche.selectionStart = Math.max(0, kurz.length - vomEnde);
+      vorschauen();
+    }));
+    vorschauen();
+
+    // neu: Bilddaten, die noch nicht gespeichert sind
+    let fotos = (vorher.fotos || []).map((f) => ({ ...f }));
+    const galerie = el('div', { className: 'freitext' });
+    const waehler = el('input', {
+      type: 'file', accept: 'image/*', multiple: true, className: 'versteckt',
+      onchange: () => tun(null, async () => {
+        const dateien = [...waehler.files];
+        waehler.value = '';
+        for (const datei of dateien) {
+          const platz = Array.from({ length: MAX_FOTOS }, (_, i) => i).find((i) => !fotos.some((f) => f.platz === i));
+          if (platz === undefined) throw new Hinweis(`Es passen höchstens ${MAX_FOTOS} Fotos auf die Liste.`);
+          fotos.push({ platz, version: Speicher.geheimnis(), neu: await fotoVerkleinern(datei) });
+          galerieZeigen();
+        }
+      }),
+    });
+    const fotoKnopf = el('label', { className: 'knopf' }, 'Foto oder Screenshot hinzufügen', waehler);
+    function galerieZeigen() {
+      galerie.replaceChildren(...fotos.map((f) => {
+        if (f.neu) fotoSpeicher.set(fotoSchluessel(ich.gruppe, ich.id, f), f.neu);
+        return el('div', {}, fotoZeigen(ich.gruppe, ich.id, f),
+          knopf('Foto entfernen', () => { fotos = fotos.filter((x) => x !== f); galerieZeigen(); }, 'schlicht'));
+      }));
+      fotoKnopf.hidden = fotos.length >= MAX_FOTOS;
+    }
+    galerieZeigen();
+
     const alt = vorher.hobbys.split(',').map((h) => h.trim()).filter(Boolean);
     const gewaehlt = new Set(alt.filter((h) => HOBBYS.includes(h)));
     const chips = HOBBYS.map((h) => {
@@ -601,6 +705,9 @@ const ichSeiten = {
       h1('Meine Wunschliste'),
       el('label', {}, 'Das wünsche ich mir', wuensche),
       p('Schreib einfach drauflos. Du kannst auch Links aus dem Internet einfügen.', 'hinweis'),
+      vorschau,
+      galerie,
+      fotoKnopf,
       el('h2', { id: 'hobbys' }, 'Das mache ich gern'),
       el('div', { className: 'chips', role: 'group', 'aria-labelledby': 'hobbys' }, chips),
       el('label', {}, 'Sonst noch etwas?', sonst),
@@ -609,11 +716,16 @@ const ichSeiten = {
         const liste = {
           wuensche: Logik.linksKuerzen(wuensche.value.trim()),
           hobbys: [...HOBBYS.filter((h) => gewaehlt.has(h)), sonst.value.trim()].filter(Boolean).join(', '),
+          fotos: fotos.map(({ platz, version }) => ({ platz, version })),
         };
         if (liste.wuensche.length + liste.hobbys.length > MAX_LISTE) throw new Hinweis('Die Liste ist zu lang. Bitte kürze sie etwas.');
-        const leer = !liste.wuensche && !liste.hobbys;
-        if (leer && !vorher.wuensche && !vorher.hobbys) throw new Hinweis('Bitte schreib einen Wunsch oder tippe an, was du gern machst.');
-        await Speicher.schreiben([{ geheim: listeVon(ich.gruppe, ich.id), wert: leer ? null : liste }]);
+        const leer = !liste.wuensche && !liste.hobbys && !fotos.length;
+        if (leer && !listen.get(ich.id)) throw new Hinweis('Bitte schreib einen Wunsch oder tippe an, was du gern machst.');
+        await Speicher.schreiben([
+          { geheim: listeVon(ich.gruppe, ich.id), wert: leer ? null : liste },
+          ...fotos.filter((f) => f.neu).map((f) => ({ geheim: fotoVon(ich.gruppe, ich.id, f.platz), wert: f.neu })),
+          ...(vorher.fotos || []).filter((f) => !fotos.some((x) => x.platz === f.platz)).map((f) => ({ geheim: fotoVon(ich.gruppe, ich.id, f.platz), wert: null })),
+        ]);
         location.hash = hier;
       }, 'haupt gross'),
       p('Alle, die mitwichteln, können deine Liste in der App sehen.', 'hinweis'),

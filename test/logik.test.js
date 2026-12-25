@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { auslosen, linksKuerzen, linksFinden } = require('../logik.js');
+const { auslosen, linksKuerzen, linkBeschriften, linksFinden } = require('../logik.js');
 const ziehen = (...a) => auslosen(...a).lose;
 
 function pruefe(namen, paare, los) {
@@ -71,8 +71,21 @@ test('geht es nicht auf, fällt die älteste Runde zuerst weg', () => {
 test('Links werden erkannt und Amazon-Links gekürzt', () => {
   assert.strictEqual(
     linksKuerzen('Das: https://www.amazon.de/Tolles-Buch/dp/3423282738/ref=sr_1_1?keywords=x&qid=1 bitte'),
-    'Das: https://www.amazon.de/dp/3423282738 bitte');
+    'Das: https://www.amazon.de/Tolles-Buch/dp/3423282738 bitte');
   assert.deepStrictEqual(linksFinden('Buch (www.a.de/x). Tee'), [
     { text: 'Buch (' }, { text: 'www.a.de/x', link: 'https://www.a.de/x' }, { text: '). Tee' }]);
   assert.deepStrictEqual(linksFinden('javascript:alert(1)'), [{ text: 'javascript:alert(1)' }]);
+});
+
+test('Werbeanhängsel verschwinden, alles andere bleibt', () => {
+  assert.strictEqual(linksKuerzen('https://a.de/x?id=5&utm_source=n&utm_medium=m&farbe=rot'), 'https://a.de/x?id=5&farbe=rot');
+  assert.strictEqual(linksKuerzen('https://a.de/x?gclid=abc'), 'https://a.de/x');
+  assert.strictEqual(linksKuerzen('https://a.de/x?a=1&fbclid=z#oben'), 'https://a.de/x?a=1#oben');
+  assert.strictEqual(linksKuerzen('https://a.de/x?a=1'), 'https://a.de/x?a=1');
+});
+
+test('Links bekommen eine lesbare Beschriftung', () => {
+  assert.deepStrictEqual(linkBeschriften('https://www.amazon.de/K%C3%BCchen-Waage-digital/dp/B0ABCDEFGH'), { name: 'Küchen Waage digital', shop: 'amazon.de' });
+  assert.deepStrictEqual(linkBeschriften('https://amzn.eu/d/abc123'), { name: null, shop: 'amzn.eu' });
+  assert.deepStrictEqual(linkBeschriften('https://%%'), { name: null, shop: 'https://%%' });
 });
